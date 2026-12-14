@@ -75,7 +75,7 @@ Follow the [deployment guide](DEPLOY.md) to run the API directly on Cloudflare W
 
 Open `/admin` on the frontend to sign in as the configured administrator. The dashboard lists libraries by name and shows total, read, and unread books across all libraries and for each library.
 
-The Worker sends an email code to the configured `ADMIN_EMAIL`. The legacy Express API uses `ADMIN_PASSWORD_HASH` for password sign-in. Both use a separate `ADMIN_JWT_SECRET` and issue 30-minute admin sessions.
+The Worker and legacy Express API use `ADMIN_EMAIL` and the bcrypt `ADMIN_PASSWORD_HASH` for password sign-in. Both use a separate `ADMIN_JWT_SECRET` and issue 30-minute admin sessions. The Worker uses no email-based password resets.
 
 ## Checks
 

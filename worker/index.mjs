@@ -1,14 +1,13 @@
 import { MongoClient } from "mongodb";
 import { PAGE_SIZE, stats } from "../src/services/libraryStats.js";
-import { bearer, emailCode } from "./email-auth.mjs";
+import { bearer, passwordSignIn } from "./password-auth.mjs";
 import { jsonBody, requireValue } from "./http.mjs";
 import { manageBook, objectId, readLibrary, search } from "./library.mjs";
 
 const authRoutes = new Map([
-  ["/auth/code", { admin: false, verify: false }],
-  ["/auth/verify-code", { admin: false, verify: true }],
-  ["/admin/code", { admin: true, verify: false }],
-  ["/admin/verify-code", { admin: true, verify: true }],
+  ["/auth/login", { admin: false, signup: false }],
+  ["/auth/signup", { admin: false, signup: true }],
+  ["/admin/login", { admin: true, signup: false }],
 ]);
 
 function fail(error, headers) {
@@ -39,17 +38,11 @@ export class BookshelfDatabase {
       let result;
       if (method === "GET" && path === "/health/hello") {
         await db.command({ ping: 1 });
-        result = { message: "Hello world!", database: "connected", auth: "email-code" };
+        result = { message: "Hello world!", database: "connected", auth: "password" };
       } else if (method === "GET" && pathname.startsWith("/library/")) {
         result = await readLibrary(db, objectId(pathname.slice("/library/".length).replace(/\/$/, "")));
       } else if (method === "POST" && authRoutes.has(path)) {
-        this.loginCodeIndex ??= db.collection("bookshelflogincodes").createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 })
-          .catch(error => {
-            this.loginCodeIndex = null;
-            throw error;
-          });
-        await this.loginCodeIndex;
-        result = { data: await emailCode(db, env, await jsonBody(request), authRoutes.get(path)) };
+        result = { data: await passwordSignIn(db, this.client, env, await jsonBody(request), authRoutes.get(path)) };
       } else if (method === "GET" && path === "/admin/stats") {
         bearer(request, env, true);
         const page = Number(searchParams.get("page") ?? 1);
@@ -98,7 +91,7 @@ export default {
       if (method === "POST" && ["/books/name", "/books/id"].includes(apiPath)) {
         return Response.json({ success: true, ...await search(apiPath, await jsonBody(request)) }, { headers });
       }
-      const response = await env.DATABASE.getByName("bookshelf").fetch(request);
+      const response = await env.DATABASE.getByName("bookshelf-password").fetch(request);
       headers.set("Content-Type", "application/json");
       return new Response(response.body, { status: response.status, headers });
     } catch (error) {

@@ -1,58 +1,43 @@
-# Deploy Bookshelf directly to Cloudflare with MongoDB
+# Deploy Bookshelf on Cloudflare Workers with MongoDB
 
-The direct Worker runs the Bookshelf API and connects to your existing MongoDB. GitHub Pages serves the frontend. Resend delivers one-time sign-in codes for members and the administrator. Existing accounts, library data, colors, and share IDs stay in MongoDB. New books receive colors from a palette.
+GitHub Pages serves the frontend. The Cloudflare Worker handles the API and connects directly to the existing MongoDB. Workers Free includes SQLite-backed Durable Objects. Bookshelf uses one Durable Object to pool MongoDB connections and verify the existing bcrypt password hashes. The Durable Object's SQLite storage does not contain any Bookshelf records. [MongoDB connections](https://developers.cloudflare.com/workers/databases/third-party-integrations/mongodb/) · [Durable Object limits](https://developers.cloudflare.com/durable-objects/platform/limits/)
 
-The Worker uses a Durable Object to reuse its MongoDB connection. Its Cloudflare storage backend is enabled for Workers Free and stores no Bookshelf records. MongoDB must be reachable from Cloudflare and support replica-set transactions for book updates. Use the existing database name and a database user with read/write access, including permission to create the sign-in-code TTL index. Cloudflare's [MongoDB connection guide](https://developers.cloudflare.com/workers/databases/third-party-integrations/mongodb/) explains Atlas connectivity.
+Existing accounts, library data, cover colors and share IDs stay in MongoDB. New books receive a color from a palette. The Worker supports password sign-in and signup. Email delivery, OTP sign-in and email-based password resets are disabled. Keep access to the configured admin password.
 
-## 1. Set Worker secrets
+## 1. Deploy and configure the Worker
 
-Run these from the Bookshelf repository root. Paste each value at Wrangler's private prompt.
+Run from the Bookshelf repository root in PowerShell.
 
 ```powershell
 npm.cmd ci
 npm.cmd test
 npx.cmd wrangler login
 npx.cmd wrangler deploy
-npx.cmd wrangler secret put MONGODB_URL
-npx.cmd wrangler secret put RESEND_API_KEY
-npx.cmd wrangler secret put RESEND_FROM_EMAIL
-npx.cmd wrangler secret put ADMIN_EMAIL
 ```
 
-- **MONGODB_URL** is the existing MongoDB connection string. If it has no database name or names a different database, run `npx.cmd wrangler secret put MONGODB_DB_NAME` and enter the exact existing name. Using the wrong name can make existing libraries appear missing.
-- **RESEND_FROM_EMAIL** is an address on your verified Resend domain. **RESEND_API_KEY** is your send-capable key. See [send email with Resend](https://resend.com/docs/api-reference/emails/send-email).
-- **ADMIN_EMAIL** is the email inbox the administrator controls. Admin sign-in works independently of whether that address has a member account.
-- JWT_SECRET, OTP_SECRET, and ADMIN_JWT_SECRET are already configured on the staging Worker. For a fresh deployment, generate each independently with `node -p "require('node:crypto').randomBytes(32).toString('hex')"` and set it with Wrangler. The staging Worker uses a new JWT_SECRET, so members sign in again after switching.
-- The frontend origin is set in `wrangler.jsonc` as `APP_URL=https://bookletnook.store/`. Change it before deploying if the frontend moves.
+The current Worker is `bookshelf-api-direct` and the following values are already configured. When setting up a fresh Worker, use `npx.cmd wrangler secret put VARIABLE_NAME` for each value and paste it at the prompt.
 
-Secrets belong in Cloudflare. GitHub Actions variables and frontend .env entries are public configuration.
+| Variable | Value |
+| --- | --- |
+| `MONGODB_URL` | Existing MongoDB connection string. The database user needs read/write access, and the cluster must support replica-set transactions. |
+| `MONGODB_DB_NAME` | Existing database name, if the connection string does not already select it. |
+| `ADMIN_EMAIL` | The administrator's email address. |
+| `ADMIN_PASSWORD_HASH` | The bcrypt hash of the administrator's password. |
+| `JWT_SECRET` and `ADMIN_JWT_SECRET` | Two different signing secrets of at least 32 characters each. Generate each with `node -p "require('node:crypto').randomBytes(32).toString('hex')"`. |
 
-## 2. Verify the Worker before changing the live site
+The public frontend origin is set in `wrangler.jsonc` as `APP_URL=https://bookletnook.store/`. Keep the database URI, password hash and signing secrets out of Git and GitHub Actions variables.
+
+## 2. Verify the API
 
 ```powershell
 $workerUrl = 'https://bookshelf-api-direct.bookletnook.workers.dev'
 Invoke-RestMethod "$workerUrl/api/v1/health/hello"
 ```
 
-Expect `database: connected` and `auth: email-code`. A successful ping does not identify the database. Compare a known existing public share at `$workerUrl/library/EXISTING_USER_ID`, then use a local build against the Worker to test code delivery and verification for one existing member and the administrator. Check that an existing shelf loads and a test book can be added, edited and removed. Use a test account for writes.
+Expect `database: connected` and `auth: password`. Compare a known shelf at `$workerUrl/library/EXISTING_USER_ID` to confirm you selected the correct MongoDB database. Use existing member and admin credentials to test sign-in. Admin sessions last 30 minutes.
 
-You can verify an admin code from PowerShell before switching the frontend. Set your address and complete the prompts on your own machine.
+## 3. Configure GitHub Pages
 
-```powershell
-$adminEmail = Read-Host 'Admin email'
-$adminRequest = @{email=$adminEmail} | ConvertTo-Json -Compress
-Invoke-RestMethod "$workerUrl/api/v1/admin/code" -Method Post -ContentType 'application/json' -Body $adminRequest
-$adminCode = Read-Host 'Code received by email'
-$adminVerify = @{email=$adminEmail;code=$adminCode} | ConvertTo-Json -Compress
-$adminSession = Invoke-RestMethod "$workerUrl/api/v1/admin/verify-code" -Method Post -ContentType 'application/json' -Body $adminVerify
-Invoke-RestMethod "$workerUrl/api/v1/admin/stats" -Headers @{Authorization="Bearer $($adminSession.data.token)"}
-```
+Set the repository variable `VITE_API_BASE_URL` to the Worker origin without `/api/v1` and `VITE_AUTH_MODE` to `worker-password`. Run the Pages workflow after changing either value. That mode hides the email-based password-reset link and redirects old reset links to sign-in.
 
-## 3. Publish the frontend and switch GitHub Pages
-
-1. The frontend changes are in your frontend fork. The parent repository's `cloudflare-email-code` branch pins that frontend commit. Keep the old deployment available while you verify the direct Worker.
-2. Open **Settings → Secrets and variables → Actions → Variables** in `ZahiqIbrahim/d`. Set **VITE_API_BASE_URL** to the Worker origin without `/api/v1` and **VITE_AUTH_MODE** to `email-code`.
-3. Merge the parent repository's `cloudflare-email-code` branch into `main` and check the Pages workflow. If the parent commit was already published, dispatch the workflow manually after changing the variables.
-4. Verify that `https://bookletnook.store/login` and `/admin` each show a Send code button and that both methods sign in. Confirm that a bookmarked shared library still works. Backend changes are deployed with `npx.cmd wrangler deploy`.
-
-The code expires after ten minutes and works once. Existing passwords remain in MongoDB for the prior Express deployment. Accounts created using email codes alone have no password for the legacy login route.
+Verify that `https://bookletnook.store/login` and `/admin` sign in with a password and that an existing shared shelf still opens. Deploy subsequent Worker updates with `npx.cmd wrangler deploy`. Use the Pages workflow for frontend updates.
