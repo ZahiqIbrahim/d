@@ -33,11 +33,15 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/bookshelf-nook-library/package-lock.json
       - uses: actions/configure-pages@v6
+        id: pages
       - run: npm ci
-      - run: npm run build -- --configLoader native
+      - name: Build for the Pages site URL
         env:
-          BOOKSHELF_PAGES_BASE: /${{ github.event.repository.name }}/
+          PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://d-r4va.onrender.com' }}
+        run: |
+          export BOOKSHELF_PAGES_BASE="${PAGES_BASE_PATH%/}/"
+          npm run build -- --configLoader native
       - name: Prepare static routes
         run: |
           shell=dist/client/_shell.html
