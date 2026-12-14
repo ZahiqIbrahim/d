@@ -37,8 +37,13 @@ jobs:
           PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://d-r4va.onrender.com' }}
         run: |
+          if [[ ! "$VITE_API_BASE_URL" =~ ^https://[a-zA-Z0-9.-]+/?$ ]]; then
+            echo "::error::Set VITE_API_BASE_URL to an HTTPS API origin in repository Actions variables."
+            exit 1
+          fi
           export BOOKSHELF_PAGES_BASE="${PAGES_BASE_PATH%/}/"
           npm run build -- --configLoader native
+          grep -rFq "${VITE_API_BASE_URL%/}" dist/client/assets
       - name: Prepare static routes
         run: |
           shell=dist/client/_shell.html

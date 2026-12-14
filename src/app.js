@@ -27,6 +27,9 @@ const frontendOrigins = [
     "https://bookletnook.store",
     "https://zahiq-ibrahim-bookshelf-nook-library.book-shelf-api.workers.dev",
 ];
+if (process.env.APP_URL) {
+    frontendOrigins.push(new URL(process.env.APP_URL).origin);
+}
 
 app.use(
     cors((req, callback) => {

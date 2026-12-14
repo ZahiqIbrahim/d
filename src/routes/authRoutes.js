@@ -1,5 +1,6 @@
 const express = require("express");
 const rateLimit = require("express-rate-limit");
+const rateLimitKey = require("../middleware/rateLimitKey");
 
 const authController = require("../controllers/auth/authController");
 
@@ -14,6 +15,7 @@ const {
 const router = express.Router();
 
 const authLimiter = rateLimit({
+  keyGenerator: rateLimitKey,
   windowMs: 15 * 60 * 1000,
   limit: 20,
   standardHeaders: true,
