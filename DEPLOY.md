@@ -1,65 +1,58 @@
-# Deploy Bookshelf with your existing MongoDB
+# Deploy Bookshelf directly to Cloudflare with MongoDB
 
-GitHub Pages hosts the frontend. Cloudflare Workers provides the public API URL and forwards requests over HTTPS to your Express server. Express runs on a Node.js host and connects to the same MongoDB database you already use. Existing accounts, password hashes, libraries, book IDs and captions stay in MongoDB.
+The direct Worker runs the Bookshelf API and connects to your existing MongoDB. GitHub Pages serves the frontend. Resend delivers one-time sign-in codes for members and the administrator. Existing accounts, library data, colors, and share IDs stay in MongoDB. New books receive colors from a palette.
 
-Cloudflare supports the MongoDB driver, but the existing app also uses native bcrypt and Sharp. Keeping those on Node preserves password verification and cover colors while keeping the Worker within the free plan's [CPU limits](https://developers.cloudflare.com/workers/platform/limits/).
+The Worker uses a Durable Object to reuse its MongoDB connection. Its Cloudflare storage backend is enabled for Workers Free and stores no Bookshelf records. MongoDB must be reachable from Cloudflare and support replica-set transactions for book updates. Use the existing database name and a database user with read/write access, including permission to create the sign-in-code TTL index. Cloudflare's [MongoDB connection guide](https://developers.cloudflare.com/workers/databases/third-party-integrations/mongodb/) explains Atlas connectivity.
 
-## 1. Prepare your Express server
+## 1. Set Worker secrets
 
-Use your existing HTTPS Express deployment. If you need a Node host, create a Render Web Service with the Free plan, build command `npm ci`, start command `npm start`, and health check path `/api/v1/health/hello`. Render's free service sleeps after inactivity. If the first request times out while it starts, wait and retry. [Render Free plan](https://render.com/docs/free)
-
-1. Keep your existing `MONGODB_URL` and verify it points to the same database name. If the Node host changes, ensure it can reach your MongoDB instance using your existing network access controls.
-2. Keep your existing `JWT_SECRET`, `OTP_SECRET`, Resend settings and any admin credentials. Set `APP_URL` to the full public frontend URL. Use `https://YOUR-GITHUB-ACCOUNT.github.io/d/` for the project site or `https://YOUR-DOMAIN/` for a custom domain.
-3. Generate a proxy secret in PowerShell with `node -p "require('node:crypto').randomBytes(32).toString('hex')"`. Store it in the Express host's private environment as `PROXY_SECRET`. You'll enter the same value in Cloudflare. Express uses it to trust the client IP supplied by the Worker for login and password-reset rate limits.
-4. Deploy the current Express code to your Node host. Check `https://YOUR-EXPRESS-HOST/api/v1/health/hello` and confirm that an existing account can still open its library.
-
-Keep MongoDB credentials and the proxy secret out of GitHub variables and frontend `VITE_` settings.
-
-## 2. Sign in to Cloudflare and publish the Worker
-
-Run these commands in PowerShell from the repository root. Use Node.js 24.
+Run these from the Bookshelf repository root. Paste each value at Wrangler's private prompt.
 
 ```powershell
-Set-Location D:\projects\books\Bookshelf
-git submodule update --init --recursive
 npm.cmd ci
 npm.cmd test
 npx.cmd wrangler login
-npx.cmd wrangler whoami
-npx.cmd wrangler deploy --dry-run
 npx.cmd wrangler deploy
+npx.cmd wrangler secret put MONGODB_URL
+npx.cmd wrangler secret put RESEND_API_KEY
+npx.cmd wrangler secret put RESEND_FROM_EMAIL
+npx.cmd wrangler secret put ADMIN_EMAIL
 ```
 
-Authorize Wrangler in the browser and use Workers Free. Wrangler prints your `workers.dev` URL. If `bookshelf-api` already identifies a different Worker in your account, update `name` in `wrangler.jsonc` before deploying.
+- **MONGODB_URL** is the existing MongoDB connection string. If it has no database name or names a different database, run `npx.cmd wrangler secret put MONGODB_DB_NAME` and enter the exact existing name. Using the wrong name can make existing libraries appear missing.
+- **RESEND_FROM_EMAIL** is an address on your verified Resend domain. **RESEND_API_KEY** is your send-capable key. See [send email with Resend](https://resend.com/docs/api-reference/emails/send-email).
+- **ADMIN_EMAIL** is the email inbox the administrator controls. Admin sign-in works independently of whether that address has a member account.
+- JWT_SECRET, OTP_SECRET, and ADMIN_JWT_SECRET are already configured on the staging Worker. For a fresh deployment, generate each independently with `node -p "require('node:crypto').randomBytes(32).toString('hex')"` and set it with Wrangler. The staging Worker uses a new JWT_SECRET, so members sign in again after switching.
+- The frontend origin is set in `wrangler.jsonc` as `APP_URL=https://bookletnook.store/`. Change it before deploying if the frontend moves.
+
+Secrets belong in Cloudflare. GitHub Actions variables and frontend .env entries are public configuration.
+
+## 2. Verify the Worker before changing the live site
 
 ```powershell
-npx.cmd wrangler secret put API_ORIGIN
-npx.cmd wrangler secret put APP_URL
-npx.cmd wrangler secret put PROXY_SECRET
-```
-
-Enter the HTTPS Express origin for `API_ORIGIN`, such as `https://YOUR-EXPRESS-HOST` without a path. Enter the same public frontend URL as the Express `APP_URL`. Enter the same `PROXY_SECRET` used by Express.
-
-```powershell
-$workerUrl = 'https://bookshelf-api.YOUR-SUBDOMAIN.workers.dev'
+$workerUrl = 'https://bookshelf-api-direct.bookletnook.workers.dev'
 Invoke-RestMethod "$workerUrl/api/v1/health/hello"
 ```
 
-Expect `Hello world!`. If it returns an error, check the origin URL, the Node service logs and `npx.cmd wrangler tail`.
+Expect `database: connected` and `auth: email-code`. A successful ping does not identify the database. Compare a known existing public share at `$workerUrl/library/EXISTING_USER_ID`, then use a local build against the Worker to test code delivery and verification for one existing member and the administrator. Check that an existing shelf loads and a test book can be added, edited and removed. Use a test account for writes.
 
-## 3. Publish the frontend on GitHub Pages
+You can verify an admin code from PowerShell before switching the frontend. Set your address and complete the prompts on your own machine.
 
-1. Check `git remote -v` and confirm the repository you want to publish. In this checkout, `origin` is `ZahiqIbrahim/d` and the requested pull source is `upstream` at `zahiq-ibrahim/d`.
-2. Under **Settings → Pages → Build and deployment**, select **GitHub Actions** as the source.
-3. Under **Settings → Secrets and variables → Actions → Variables**, create the repository variable `VITE_API_BASE_URL` with the Worker's HTTPS origin. The Pages workflow uses that variable at build time.
-4. Commit and push the reviewed changes to the publishing repository. Under **Actions**, run **Deploy Bookshelf frontend to GitHub Pages** if it did not already start. The workflow reads the Pages base path when it builds.
-5. Test with an existing account. Open its library, verify a shared link, and test a password reset using an inbox you control.
+```powershell
+$adminEmail = Read-Host 'Admin email'
+$adminRequest = @{email=$adminEmail} | ConvertTo-Json -Compress
+Invoke-RestMethod "$workerUrl/api/v1/admin/code" -Method Post -ContentType 'application/json' -Body $adminRequest
+$adminCode = Read-Host 'Code received by email'
+$adminVerify = @{email=$adminEmail;code=$adminCode} | ConvertTo-Json -Compress
+$adminSession = Invoke-RestMethod "$workerUrl/api/v1/admin/verify-code" -Method Post -ContentType 'application/json' -Body $adminVerify
+Invoke-RestMethod "$workerUrl/api/v1/admin/stats" -Headers @{Authorization="Bearer $($adminSession.data.token)"}
+```
 
-[GitHub Pages usage guidance](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) advises against using Pages for sensitive transactions such as sending passwords.
+## 3. Publish the frontend and switch GitHub Pages
 
-## 4. Connect your custom domain
+1. The frontend changes are in your frontend fork. The parent repository's `cloudflare-email-code` branch pins that frontend commit. Keep the old deployment available while you verify the direct Worker.
+2. Open **Settings → Secrets and variables → Actions → Variables** in `ZahiqIbrahim/d`. Set **VITE_API_BASE_URL** to the Worker origin without `/api/v1` and **VITE_AUTH_MODE** to `email-code`.
+3. Merge the parent repository's `cloudflare-email-code` branch into `main` and check the Pages workflow. If the parent commit was already published, dispatch the workflow manually after changing the variables.
+4. Verify that `https://bookletnook.store/login` and `/admin` each show a Send code button and that both methods sign in. Confirm that a bookmarked shared library still works. Backend changes are deployed with `npx.cmd wrangler deploy`.
 
-1. [Verify the domain in your GitHub account](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/verifying-your-custom-domain-for-github-pages). Add it under the publishing repository's **Settings → Pages → Custom domain**.
-2. For a subdomain such as `www`, use a DNS CNAME pointing to `YOUR-GITHUB-ACCOUNT.github.io`. For an apex domain, use GitHub's documented A or ALIAS/ANAME records. Follow the [GitHub Pages DNS instructions](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site).
-3. Enable **Enforce HTTPS** when GitHub issues the certificate. Update `APP_URL` on the Express host and in the Worker using `npx.cmd wrangler secret put APP_URL`. Use the new URL such as `https://bookletnook.store/` and keep `VITE_API_BASE_URL` pointing at the Worker.
-4. Rerun the Pages workflow, then check a hard refresh, sign-in and a newly generated share link.
+The code expires after ten minutes and works once. Existing passwords remain in MongoDB for the prior Express deployment. Accounts created using email codes alone have no password for the legacy login route.

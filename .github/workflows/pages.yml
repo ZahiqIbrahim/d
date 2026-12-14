@@ -36,6 +36,7 @@ jobs:
         env:
           PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://d-r4va.onrender.com' }}
+          VITE_AUTH_MODE: ${{ vars.VITE_AUTH_MODE }}
         run: |
           if [[ ! "$VITE_API_BASE_URL" =~ ^https://[a-zA-Z0-9.-]+/?$ ]]; then
             echo "::error::Set VITE_API_BASE_URL to an HTTPS API origin in repository Actions variables."

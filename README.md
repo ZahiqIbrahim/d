@@ -69,13 +69,13 @@ Open [localhost:8080](http://localhost:8080) and sign up. The API’s local CORS
 
 ## Deploy to Cloudflare Workers and GitHub Pages
 
-Follow the [deployment guide](DEPLOY.md) to put a Cloudflare Worker in front of the Express API and publish the frontend on GitHub Pages. The Express API continues to connect to the existing MongoDB database with `MONGODB_URL`.
+Follow the [deployment guide](DEPLOY.md) to run the API directly on Cloudflare Workers using your existing MongoDB database and publish the frontend on GitHub Pages.
 
 ## Admin dashboard
 
 Open `/admin` on the frontend to sign in as the configured administrator. The dashboard lists libraries by name and shows total, read, and unread books across all libraries and for each library.
 
-Configure `ADMIN_EMAIL`, `ADMIN_PASSWORD_HASH` (a bcrypt hash), and `ADMIN_JWT_SECRET` in the backend’s private environment. Use an admin signing secret of at least 32 characters that differs from `JWT_SECRET`. Restart the API after changing these settings. Admin sessions expire after 30 minutes.
+The Worker sends an email code to the configured `ADMIN_EMAIL`. The legacy Express API uses `ADMIN_PASSWORD_HASH` for password sign-in. Both use a separate `ADMIN_JWT_SECRET` and issue 30-minute admin sessions.
 
 ## Checks
 

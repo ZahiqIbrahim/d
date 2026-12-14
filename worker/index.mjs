@@ -1,84 +1,108 @@
-const allowedMethods = ["GET", "POST", "PATCH", "DELETE", "OPTIONS"];
+import { MongoClient } from "mongodb";
+import { PAGE_SIZE, stats } from "../src/services/libraryStats.js";
+import { bearer, emailCode } from "./email-auth.mjs";
+import { jsonBody, requireValue } from "./http.mjs";
+import { manageBook, objectId, readLibrary, search } from "./library.mjs";
 
-function httpsUrl(value) {
-  const url = new URL(value);
-  if (url.protocol !== "https:" || url.username || url.password) {
-    throw new Error("Expected an HTTPS URL");
-  }
-  return url;
+const authRoutes = new Map([
+  ["/auth/code", { admin: false, verify: false }],
+  ["/auth/verify-code", { admin: false, verify: true }],
+  ["/admin/code", { admin: true, verify: false }],
+  ["/admin/verify-code", { admin: true, verify: true }],
+]);
+
+function fail(error, headers) {
+  const status = error.status || 500;
+  if (!error.status) console.error("Bookshelf request failed", error.name, error.code);
+  return Response.json({
+    success: false, message: error.status ? error.message : "Service unavailable",
+  }, { status, headers });
 }
 
-function jsonError(status, message, headers) {
-  return Response.json({ success: false, message }, { status, headers });
+export class BookshelfDatabase {
+  constructor(_state, env) {
+    this.env = env;
+  }
+
+  async fetch(request) {
+    const env = this.env;
+    try {
+      requireValue(env.MONGODB_URL, 503, "MongoDB is not configured");
+      this.client ??= new MongoClient(env.MONGODB_URL, {
+        maxPoolSize: 4, minPoolSize: 0, serverSelectionTimeoutMS: 8000,
+      });
+      await this.client.connect();
+      const db = this.client.db(env.MONGODB_DB_NAME || undefined);
+      const { pathname, searchParams } = new URL(request.url);
+      const method = request.method;
+      const path = pathname.slice("/api/v1".length);
+      let result;
+      if (method === "GET" && path === "/health/hello") {
+        await db.command({ ping: 1 });
+        result = { message: "Hello world!", database: "connected", auth: "email-code" };
+      } else if (method === "GET" && pathname.startsWith("/library/")) {
+        result = await readLibrary(db, objectId(pathname.slice("/library/".length).replace(/\/$/, "")));
+      } else if (method === "POST" && authRoutes.has(path)) {
+        this.loginCodeIndex ??= db.collection("bookshelflogincodes").createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 })
+          .catch(error => {
+            this.loginCodeIndex = null;
+            throw error;
+          });
+        await this.loginCodeIndex;
+        result = { data: await emailCode(db, env, await jsonBody(request), authRoutes.get(path)) };
+      } else if (method === "GET" && path === "/admin/stats") {
+        bearer(request, env, true);
+        const page = Number(searchParams.get("page") ?? 1);
+        requireValue(Number.isSafeInteger(page) && page >= 1 && page <= Math.floor(Number.MAX_SAFE_INTEGER / PAGE_SIZE), 400, "Invalid page");
+        result = { data: await stats(db.collection("userlibraries"), "userbooks", page) };
+      } else if (path === "/users/me" || path.startsWith("/books/")) {
+        const id = objectId(bearer(request, env));
+        if (method === "GET" && path === "/users/me") {
+          const user = await db.collection("users").findOne({ _id: id }, { projection: { email: 1, createdAt: 1 } });
+          requireValue(user, 404, "User not found");
+          result = { data: { id: user._id, email: user.email, createdAt: user.createdAt } };
+        } else {
+          result = await manageBook(db, this.client, id, method, path, await jsonBody(request), env.APP_URL);
+        }
+      } else requireValue(false, 404, "Route not found");
+      return Response.json({ success: true, ...result });
+    } catch (error) {
+      return fail(error);
+    }
+  }
 }
 
 export default {
   async fetch(request, env) {
     const headers = new Headers({ Vary: "Origin", "Cache-Control": "no-store" });
-    const url = new URL(request.url);
-    let origin;
-    let frontend;
     try {
-      origin = httpsUrl(env.API_ORIGIN);
-      frontend = httpsUrl(env.APP_URL);
-      if (origin.href !== origin.origin + "/" || origin.origin === url.origin || !env.PROXY_SECRET) {
-        throw new Error("Invalid origin configuration");
+      const origin = request.headers.get("Origin");
+      requireValue(env.APP_URL, 503, "Frontend URL is not configured");
+      const allowedOrigin = new URL(env.APP_URL).origin;
+      if (origin) {
+        requireValue(origin === allowedOrigin, 403, "Origin denied");
+        headers.set("Access-Control-Allow-Origin", allowedOrigin);
+        headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
+        headers.set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
       }
-    } catch {
-      return jsonError(503, "API gateway is not configured", headers);
+      const method = request.method;
+      const path = new URL(request.url).pathname;
+      requireValue(path.startsWith("/api/v1/") || /^\/library\/[\da-f]{24}\/?$/i.test(path), 404, "Route not found");
+      requireValue(["GET", "POST", "PATCH", "DELETE", "OPTIONS"].includes(method), 405, "Method not allowed");
+      if (method === "OPTIONS") return new Response(null, { status: 204, headers });
+      const apiPath = path.slice("/api/v1".length);
+      if (method === "POST" && authRoutes.has(apiPath)) {
+        const key = request.headers.get("CF-Connecting-IP") ?? "unknown";
+        requireValue((await env.AUTH_LIMIT.limit({ key })).success, 429, "Try again later");
+      }
+      if (method === "POST" && ["/books/name", "/books/id"].includes(apiPath)) {
+        return Response.json({ success: true, ...await search(apiPath, await jsonBody(request)) }, { headers });
+      }
+      const response = await env.DATABASE.getByName("bookshelf").fetch(request);
+      headers.set("Content-Type", "application/json");
+      return new Response(response.body, { status: response.status, headers });
+    } catch (error) {
+      return fail(error, headers);
     }
-
-    const requestOrigin = request.headers.get("Origin");
-    if (requestOrigin) {
-      if (requestOrigin !== frontend.origin) return jsonError(403, "Origin denied", headers);
-      headers.set("Access-Control-Allow-Origin", requestOrigin);
-      headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
-      headers.set("Access-Control-Allow-Methods", allowedMethods.join(", "));
-    }
-
-    if (!url.pathname.startsWith("/api/v1/") && !/^\/library\/[a-f\d]{24}\/?$/i.test(url.pathname)) {
-      return jsonError(404, "Route not found", headers);
-    }
-    if (!allowedMethods.includes(request.method)) {
-      return jsonError(405, "Method not allowed", headers);
-    }
-    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
-
-    origin.pathname = url.pathname;
-    origin.search = url.search;
-    const upstreamHeaders = new Headers({
-      Accept: "application/json",
-      "X-Bookshelf-Proxy-Secret": env.PROXY_SECRET,
-    });
-    for (const name of ["Authorization", "Content-Type"]) {
-      const value = request.headers.get(name);
-      if (value) upstreamHeaders.set(name, value);
-    }
-    const ip = request.headers.get("CF-Connecting-IP");
-    if (ip) upstreamHeaders.set("X-Bookshelf-Client-IP", ip);
-
-    let response;
-    try {
-      response = await fetch(origin, {
-        method: request.method,
-        headers: upstreamHeaders,
-        body: request.body,
-        redirect: "manual",
-        cache: "no-store",
-      });
-    } catch {
-      return jsonError(502, "API origin is unavailable", headers);
-    }
-
-    if (response.status >= 300 && response.status < 400 ||
-        !response.headers.get("Content-Type")?.includes("application/json")) {
-      await response.body?.cancel();
-      return jsonError(502, "API origin did not return JSON", headers);
-    }
-    for (const name of ["Content-Type", "Retry-After", "RateLimit", "RateLimit-Policy"]) {
-      const value = response.headers.get(name);
-      if (value) headers.set(name, value);
-    }
-    return new Response(response.body, { status: response.status, headers });
   },
 };
