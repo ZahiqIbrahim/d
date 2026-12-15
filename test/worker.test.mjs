@@ -5,6 +5,7 @@ import { bearer, passwordSignIn } from "../worker/password-auth.mjs";
 import bcrypt from "bcrypt";
 import { listLibraries } from "../src/services/libraryDirectory.js";
 import { libraryUserId, readLike, setLike } from "../src/services/libraryLikes.js";
+import { manageBook, objectId } from "../worker/library.mjs";
 
 test("direct Worker handles Pages CORS, authentication rate limits and MongoDB routing", async () => {
   const env = {
@@ -110,4 +111,22 @@ test("liking twice or unliking twice changes the count only once per member", as
   assert.deepEqual(await setLike(db, client, owner, first, false), { likes: 1, liked: false });
   assert.deepEqual(await setLike(db, client, owner, first, false), { likes: 1, liked: false });
   assert.deepEqual(await readLike(db, owner, second), { likes: 1, liked: true });
+});
+
+test("only the owner can save a favorite and its quote", async () => {
+  const user = objectId("67992dcf4f78a7bbbabff321");
+  const bookId = "67992dcf4f78a7bbbabff322";
+  const session = { withTransaction: callback => callback() };
+  const client = { withSession: callback => callback(session) };
+  let ownsBook = true;
+  let saved;
+  const db = { collection(name) {
+    if (name === "userlibraries") return { findOne: async () => ownsBook ? { _id: user } : null };
+    return { updateOne: async (_filter, update) => { saved = update.$set; return { matchedCount: 1 }; } };
+  } };
+  const body = { bookId, favorite: true, favoriteQuote: "A favorite passage" };
+  await manageBook(db, client, user, "PATCH", "/books/favorite", body, "");
+  assert.deepEqual(saved, { favorite: true, favoriteQuote: "A favorite passage" });
+  ownsBook = false;
+  await assert.rejects(manageBook(db, client, user, "PATCH", "/books/favorite", body, ""), { status: 404 });
 });

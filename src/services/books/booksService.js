@@ -9,7 +9,7 @@ async function getLibrary(userId) {
     user: userId,
   }).populate({
     path: "books",
-    select: "title authors coverColor numberOfPages publishYear openLibraryId coverUrl read caption",
+    select: "title authors coverColor numberOfPages publishYear openLibraryId coverUrl read caption favorite favoriteQuote",
   });
 
   if (!library) {
@@ -37,6 +37,8 @@ async function getLibrary(userId) {
       read: book.read,
       coverUrl: book.coverUrl,
       caption: book.caption,
+      favorite: book.favorite === true,
+      favoriteQuote: book.favoriteQuote ?? "",
     })),
   };
 }

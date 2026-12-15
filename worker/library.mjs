@@ -31,6 +31,7 @@ export async function readLibrary(db, user) {
     id: book._id, title: book.title, authors: book.authors, color: book.coverColor,
     numberOfPages: book.numberOfPages, publishYear: book.publishYear, read: book.read,
     coverUrl: book.coverUrl, caption: book.caption,
+    favorite: book.favorite === true, favoriteQuote: book.favoriteQuote ?? "",
   }));
   return { library: {
     libraryName: library.libraryName, libraryId: library._id, caption: library.caption,
@@ -81,13 +82,20 @@ export async function manageBook(db, client, user, method, path, body, appUrl) {
     }));
   }
   const edit = method === "PATCH" && path === "/books/edit-book";
+  const favorite = method === "PATCH" && path === "/books/favorite";
   const remove = method === "DELETE" && path === "/books/remove-book";
-  requireValue(edit || remove, 404, "Route not found");
+  requireValue(edit || favorite || remove, 404, "Route not found");
   const id = objectId(body.bookId);
   return client.withSession(session => session.withTransaction(async () => {
     const library = await libraries.findOne({ user, books: id }, { session, projection: { _id: 1 } });
     requireValue(library, 404, "Book not found");
-    if (edit) {
+    if (favorite) {
+      requireValue(typeof body.favorite === "boolean", 400, "Invalid favorite status");
+      const quote = text(body.favoriteQuote ?? "", 2000, "quote");
+      const updated = await books.updateOne({ _id: id },
+        { $set: { favorite: body.favorite, favoriteQuote: quote } }, { session });
+      requireValue(updated.matchedCount, 404, "Book not found");
+    } else if (edit) {
       requireValue(typeof body.read === "boolean", 400, "Invalid reading status");
       const updated = await books.updateOne({ _id: id },
         { $set: { read: body.read, caption: text(body.caption ?? "", 5000, "caption") } }, { session });

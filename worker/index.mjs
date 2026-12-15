@@ -108,7 +108,7 @@ export default {
       if (method === "POST" && ["/books/name", "/books/id"].includes(apiPath)) {
         return Response.json({ success: true, ...await search(apiPath, await jsonBody(request)) }, { headers });
       }
-      const response = await env.DATABASE.getByName("bookshelf-admin-delete").fetch(request);
+      const response = await env.DATABASE.getByName("bookshelf-favorites").fetch(request);
       headers.set("Content-Type", "application/json");
       return new Response(response.body, { status: response.status, headers });
     } catch (error) {

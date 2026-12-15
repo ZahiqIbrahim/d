@@ -7,6 +7,8 @@ const userBookSchema = new mongoose.Schema(
         type: Boolean,
         default: false, 
     },
+    favorite: { type: Boolean, default: false },
+    favoriteQuote: { type: String, default: "", maxlength: 2000 },
     
     coverColor: {
         type: String,
