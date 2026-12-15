@@ -1,6 +1,7 @@
 import { ObjectId } from "mongodb";
 import { searchBooksById, searchBooksByName } from "../src/services/books/openLibrary.js";
 import { requireValue, text } from "./http.mjs";
+import { coverFallback, fallbackRetryAt, getCoverColor, refreshCoverColors } from "./cover-color.mjs";
 
 export function objectId(value) {
   requireValue(typeof value === "string" && /^[\da-f]{24}$/i.test(value), 400, "Invalid ID");
@@ -22,7 +23,9 @@ export async function search(path, body) {
 export async function readLibrary(db, user) {
   const library = await db.collection("userlibraries").findOne({ user });
   requireValue(library, 404, "Library not found");
-  const entries = await db.collection("userbooks").find({ _id: { $in: library.books } }).toArray();
+  const collection = db.collection("userbooks");
+  const entries = await collection.find({ _id: { $in: library.books } }).toArray();
+  await refreshCoverColors(collection, entries);
   const byId = new Map(entries.map(book => [book._id.toHexString(), book]));
   const books = library.books.map(id => byId.get(String(id))).filter(Boolean).map(book => ({
     id: book._id, title: book.title, authors: book.authors, color: book.coverColor,
@@ -34,8 +37,6 @@ export async function readLibrary(db, user) {
     books, totalBooks: books.length, booksRead: books.filter(book => book.read).length,
   } };
 }
-
-const spineColors = ["#785340", "#375966", "#826225", "#536746", "#843f47"];
 
 export async function manageBook(db, client, user, method, path, body, appUrl) {
   const libraries = db.collection("userlibraries");
@@ -54,6 +55,7 @@ export async function manageBook(db, client, user, method, path, body, appUrl) {
     requireValue(await libraries.findOne({ user, books: id }, { projection: { _id: 1 } }), 404, "Book not found");
     const book = await books.findOne({ _id: id });
     requireValue(book, 404, "Book not found");
+    await refreshCoverColors(books, [book]);
     return { book };
   }
   if (method === "POST" && path === "/books/add-book") {
@@ -62,9 +64,11 @@ export async function manageBook(db, client, user, method, path, body, appUrl) {
     const result = matches.find(book => book.openLibraryId === work);
     requireValue(result, 404, "Book not found");
     const id = new ObjectId();
+    const caption = text(body.caption ?? "", 5000, "caption");
+    const color = await getCoverColor(result.coverUrl);
     const book = { ...result, _id: id, read: body.haveRead === true,
-      caption: text(body.caption ?? "", 5000, "caption"),
-      coverColor: spineColors[id.id[11] % spineColors.length] };
+      caption, coverColor: color ?? coverFallback(id) };
+    if (!color && result.coverUrl) book.coverColorRetryAt = fallbackRetryAt();
     return client.withSession(session => session.withTransaction(async () => {
       const library = await libraries.findOne({ user }, { session });
       requireValue(library, 404, "Library not found");

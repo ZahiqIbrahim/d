@@ -2,7 +2,7 @@
 
 GitHub Pages serves the frontend. The Cloudflare Worker handles the API and connects directly to the existing MongoDB. Workers Free includes SQLite-backed Durable Objects. Bookshelf uses one Durable Object to pool MongoDB connections and verify the existing bcrypt password hashes. The Durable Object's SQLite storage does not contain any Bookshelf records. [MongoDB connections](https://developers.cloudflare.com/workers/databases/third-party-integrations/mongodb/) · [Durable Object limits](https://developers.cloudflare.com/durable-objects/platform/limits/)
 
-Existing accounts, library data, cover colors and share IDs stay in MongoDB. New books receive a color from a palette. The Worker supports password sign-in and signup. Email delivery, OTP sign-in and email-based password resets are disabled. Keep access to the configured admin password.
+Existing accounts, library data, cover colors and share IDs stay in MongoDB. The Worker samples Open Library covers to choose a spine color and uses a preset color if a cover is unavailable. Older books with preset colors refresh in small batches when their shelves load. The Worker supports password sign-in and signup. Email delivery, OTP sign-in and email-based password resets are disabled. Keep access to the configured admin password.
 
 ## 1. Deploy and configure the Worker
 
