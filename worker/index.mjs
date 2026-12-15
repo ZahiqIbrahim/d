@@ -2,6 +2,7 @@ import { MongoClient } from "mongodb";
 import { PAGE_SIZE, stats } from "../src/services/libraryStats.js";
 import { listLibraries } from "../src/services/libraryDirectory.js";
 import { readLike, setLike } from "../src/services/libraryLikes.js";
+import { deleteUser } from "../src/services/deleteUser.js";
 import { bearer, passwordSignIn } from "./password-auth.mjs";
 import { jsonBody, requireValue } from "./http.mjs";
 import { manageBook, objectId, readLibrary, search } from "./library.mjs";
@@ -38,6 +39,7 @@ export class BookshelfDatabase {
       const method = request.method;
       const path = pathname.slice("/api/v1".length);
       const likePath = path.match(/^\/community\/libraries\/([a-f\d]{24})\/like$/i);
+      const adminUserPath = path.match(/^\/admin\/users\/([a-f\d]{24})$/i);
       let result;
       if (method === "GET" && path === "/health/hello") {
         await db.command({ ping: 1 });
@@ -49,6 +51,7 @@ export class BookshelfDatabase {
           searchParams.get("q") ?? undefined, searchParams.get("page") ?? undefined) };
       } else if (likePath && ["GET", "PUT", "DELETE"].includes(method)) {
         const viewer = objectId(bearer(request, env));
+        requireValue(await db.collection("users").findOne({ _id: viewer }, { projection: { _id: 1 } }), 401, "Please sign in again");
         const user = objectId(likePath[1]);
         result = { data: method === "GET" ? await readLike(db, user, viewer)
           : await setLike(db, this.client, user, viewer, method === "PUT") };
@@ -59,6 +62,9 @@ export class BookshelfDatabase {
         const page = Number(searchParams.get("page") ?? 1);
         requireValue(Number.isSafeInteger(page) && page >= 1 && page <= Math.floor(Number.MAX_SAFE_INTEGER / PAGE_SIZE), 400, "Invalid page");
         result = { data: await stats(db.collection("userlibraries"), "userbooks", page) };
+      } else if (method === "DELETE" && adminUserPath) {
+        bearer(request, env, true);
+        result = { data: await deleteUser(db, this.client, objectId(adminUserPath[1])) };
       } else if (path === "/users/me" || path.startsWith("/books/")) {
         const id = objectId(bearer(request, env));
         if (method === "GET" && path === "/users/me") {

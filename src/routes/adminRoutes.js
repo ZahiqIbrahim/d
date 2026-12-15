@@ -2,6 +2,9 @@ const express = require("express");
 const rateLimit = require("express-rate-limit");
 const rateLimitKey = require("../middleware/rateLimitKey");
 const admin = require("../services/adminService");
+const UserLibrary = require("../models/UserLibrary");
+const { deleteUser } = require("../services/deleteUser");
+const { libraryUserId } = require("../services/libraryLikes");
 const { loginValidation, validateRequest } = require("../validators/authValidators");
 
 const router = express.Router();
@@ -35,6 +38,11 @@ function requireAdmin(req, res, next) {
 
 router.post("/login", loginLimiter, loginValidation, validateRequest, async (req, res) => {
   const data = await admin.login(req.body.email, req.body.password);
+  res.json({ success: true, data });
+});
+
+router.delete("/users/:userId", requireAdmin, async (req, res) => {
+  const data = await deleteUser(UserLibrary.db.db, UserLibrary.db.getClient(), libraryUserId(req.params.userId));
   res.json({ success: true, data });
 });
 

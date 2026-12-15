@@ -7,7 +7,7 @@
   "type": "commonjs",
   "main": "index.js",
   "scripts": {
-    "test": "node --test test/admin.test.js test/worker.test.mjs test/cover-color.test.mjs",
+    "test": "node --test test/admin.test.js test/worker.test.mjs test/cover-color.test.mjs test/delete-user.test.js",
     "start": "node src/app.js",
     "dev": "nodemon src/app.js"
   },
