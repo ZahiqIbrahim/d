@@ -22,6 +22,7 @@ async function getLibrary(userId) {
 
   return {
     libraryName: library.libraryName,
+    likes: library.likeCount ?? 0,
     totalBooks: totalBooks,
     booksRead: booksRead,
     libraryId: library._id,

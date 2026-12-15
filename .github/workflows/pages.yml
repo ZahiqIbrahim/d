@@ -51,7 +51,7 @@ jobs:
           test -s "$shell"
           cp "$shell" dist/client/index.html
           cp "$shell" dist/client/404.html
-          for route in admin login signup forgot-password reset-password; do
+          for route in admin community login signup forgot-password reset-password; do
             mkdir -p "dist/client/$route"
             cp "$shell" "dist/client/$route/index.html"
           done

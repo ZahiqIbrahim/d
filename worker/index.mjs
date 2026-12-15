@@ -1,5 +1,7 @@
 import { MongoClient } from "mongodb";
 import { PAGE_SIZE, stats } from "../src/services/libraryStats.js";
+import { listLibraries } from "../src/services/libraryDirectory.js";
+import { readLike, setLike } from "../src/services/libraryLikes.js";
 import { bearer, passwordSignIn } from "./password-auth.mjs";
 import { jsonBody, requireValue } from "./http.mjs";
 import { manageBook, objectId, readLibrary, search } from "./library.mjs";
@@ -11,10 +13,10 @@ const authRoutes = new Map([
 ]);
 
 function fail(error, headers) {
-  const status = error.status || 500;
-  if (!error.status) console.error("Bookshelf request failed", error.name, error.code);
+  const status = error.status || error.statusCode || 500;
+  if (status >= 500) console.error("Bookshelf request failed", error.name, error.code);
   return Response.json({
-    success: false, message: error.status ? error.message : "Service unavailable",
+    success: false, message: status < 500 || error.status ? error.message : "Service unavailable",
   }, { status, headers });
 }
 
@@ -35,12 +37,21 @@ export class BookshelfDatabase {
       const { pathname, searchParams } = new URL(request.url);
       const method = request.method;
       const path = pathname.slice("/api/v1".length);
+      const likePath = path.match(/^\/community\/libraries\/([a-f\d]{24})\/like$/i);
       let result;
       if (method === "GET" && path === "/health/hello") {
         await db.command({ ping: 1 });
         result = { message: "Hello world!", database: "connected", auth: "password" };
       } else if (method === "GET" && pathname.startsWith("/library/")) {
         result = await readLibrary(db, objectId(pathname.slice("/library/".length).replace(/\/$/, "")));
+      } else if (method === "GET" && path === "/community/libraries") {
+        result = { data: await listLibraries(db.collection("userlibraries"),
+          searchParams.get("q") ?? undefined, searchParams.get("page") ?? undefined) };
+      } else if (likePath && ["GET", "PUT", "DELETE"].includes(method)) {
+        const viewer = objectId(bearer(request, env));
+        const user = objectId(likePath[1]);
+        result = { data: method === "GET" ? await readLike(db, user, viewer)
+          : await setLike(db, this.client, user, viewer, method === "PUT") };
       } else if (method === "POST" && authRoutes.has(path)) {
         result = { data: await passwordSignIn(db, this.client, env, await jsonBody(request), authRoutes.get(path)) };
       } else if (method === "GET" && path === "/admin/stats") {
@@ -76,12 +87,12 @@ export default {
         requireValue(origin === allowedOrigin, 403, "Origin denied");
         headers.set("Access-Control-Allow-Origin", allowedOrigin);
         headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
-        headers.set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
+        headers.set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
       }
       const method = request.method;
       const path = new URL(request.url).pathname;
       requireValue(path.startsWith("/api/v1/") || /^\/library\/[\da-f]{24}\/?$/i.test(path), 404, "Route not found");
-      requireValue(["GET", "POST", "PATCH", "DELETE", "OPTIONS"].includes(method), 405, "Method not allowed");
+      requireValue(["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].includes(method), 405, "Method not allowed");
       if (method === "OPTIONS") return new Response(null, { status: 204, headers });
       const apiPath = path.slice("/api/v1".length);
       if (method === "POST" && authRoutes.has(apiPath)) {

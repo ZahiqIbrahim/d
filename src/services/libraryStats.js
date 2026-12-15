@@ -20,6 +20,8 @@ async function stats(libraries, bookCollection, page) {
     {
       $project: {
         libraryName: 1,
+        user: 1,
+        likes: { $ifNull: ["$likeCount", 0] },
         totalBooks: { $ifNull: [{ $arrayElemAt: ["$bookCounts.totalBooks", 0] }, 0] },
         booksRead: { $ifNull: [{ $arrayElemAt: ["$bookCounts.booksRead", 0] }, 0] },
       },
@@ -35,10 +37,10 @@ async function stats(libraries, bookCollection, page) {
           },
         }],
         libraries: [
-          { $sort: { libraryName: 1, _id: 1 } },
+          { $sort: { likes: -1, libraryName: 1, _id: 1 } },
           { $skip: (page - 1) * PAGE_SIZE },
           { $limit: PAGE_SIZE },
-          { $project: { _id: 0, id: "$_id", name: "$libraryName", totalBooks: 1, booksRead: 1 } },
+          { $project: { _id: 0, id: "$_id", userId: "$user", name: "$libraryName", likes: 1, totalBooks: 1, booksRead: 1 } },
         ],
       },
     },

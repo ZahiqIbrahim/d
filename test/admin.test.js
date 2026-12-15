@@ -18,7 +18,7 @@ test("only the configured administrator can open library statistics", async (t) 
 
   const aggregate = t.mock.method(UserLibrary, "aggregate", async () => [{
     totals: [{ totalLibraries: 26, totalBooks: 4, booksRead: 3 }],
-    libraries: [{ id: "library-26", name: "Example library", totalBooks: 2, booksRead: 1 }],
+    libraries: [{ id: "library-26", userId: "shelf-owner", name: "Example library", totalBooks: 2, booksRead: 1, likes: 3 }],
   }]);
   const app = express();
   app.use(express.json());
@@ -60,6 +60,8 @@ test("only the configured administrator can open library statistics", async (t) 
   const { data } = await stats.json();
   assert.deepEqual(data.summary, { totalLibraries: 26, totalBooks: 4, booksRead: 3, unreadBooks: 1 });
   assert.equal(data.libraries[0].name, "Example library");
+  assert.equal(data.libraries[0].userId, "shelf-owner");
+  assert.equal(data.libraries[0].likes, 3);
   assert.equal(data.totalPages, 2);
   assert.equal(aggregate.mock.calls[0].arguments[0].at(-1).$facet.libraries[1].$skip, 25);
 });

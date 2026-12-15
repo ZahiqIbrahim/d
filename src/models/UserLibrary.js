@@ -24,6 +24,7 @@ const userLibrarySchema = new mongoose.Schema({
     type: String,
     default: "",
   },
+  likeCount: { type: Number, default: 0 },
 });
 
 module.exports = mongoose.model("UserLibrary", userLibrarySchema);

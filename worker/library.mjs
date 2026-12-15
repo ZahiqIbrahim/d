@@ -34,6 +34,7 @@ export async function readLibrary(db, user) {
   }));
   return { library: {
     libraryName: library.libraryName, libraryId: library._id, caption: library.caption,
+    likes: library.likeCount ?? 0,
     books, totalBooks: books.length, booksRead: books.filter(book => book.read).length,
   } };
 }

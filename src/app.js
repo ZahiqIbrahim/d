@@ -15,6 +15,10 @@ const helloRoutes = require("./routes/helloRoute");
 const booksRoutes = require("./routes/booksRoutes");
 const publicUrlRoutes = require("./routes/publicUrlRoutes");
 const errorMiddleware = require("./middleware/errorMiddleware");
+const UserLibrary = require("./models/UserLibrary");
+const { listLibraries } = require("./services/libraryDirectory");
+const { libraryUserId, readLike, setLike } = require("./services/libraryLikes");
+const requireMember = require("./middleware/authMiddleware");
 
 const app = express();
 
@@ -49,6 +53,21 @@ app.use("/api/v1/admin", adminRoutes);
 app.use("/api/v1/users", userRoutes);
 app.use("/api/v1/books", booksRoutes);
 app.use("/library", publicUrlRoutes);
+app.get("/api/v1/community/libraries", async (req, res) => {
+    const data = await listLibraries(UserLibrary, req.query.q, req.query.page);
+    res.json({ success: true, data });
+});
+const likeRoute = app.route("/api/v1/community/libraries/:userId/like");
+likeRoute.get(requireMember, async (req, res) => {
+    const data = await readLike(UserLibrary.db.db, libraryUserId(req.params.userId), libraryUserId(req.auth.userId));
+    res.json({ success: true, data });
+});
+async function changeLibraryLike(req, res) {
+    const data = await setLike(UserLibrary.db.db, UserLibrary.db.getClient(),
+        libraryUserId(req.params.userId), libraryUserId(req.auth.userId), req.method === "PUT");
+    res.json({ success: true, data });
+}
+likeRoute.put(requireMember, changeLibraryLike).delete(requireMember, changeLibraryLike);
 
 app.use((req, res) => {
     res.status(404).json({
